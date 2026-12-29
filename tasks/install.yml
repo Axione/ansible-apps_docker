@@ -1,5 +1,5 @@
 ---
-- name: Redhat Taks
+- name: Redhat tasks
   ansible.builtin.include_tasks: setup-RedHat.yml
   when: ansible_facts.os_family == 'RedHat'
 
@@ -82,7 +82,7 @@
     path: /etc/systemd/system/docker.service.d
     state: directory
     mode: '0755'
-  when: docker_service_settings | length > 0
+  when: docker_service_settings | length > 0 or docker_service_start_command | length > 0
 
 - name: Configure docker service environment.
   ansible.builtin.template:
@@ -90,6 +90,17 @@
     dest: /etc/systemd/system/docker.service.d/http-proxy.conf
     mode: '0644'
   when: docker_service_settings | length > 0
+  notify: Restart docker
+
+- name: Replace Docker service start command.
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart={{ docker_service_start_command }}
+    dest: /etc/systemd/system/docker.service.d/start-command.conf
+    mode: '0644'
+  when: docker_service_start_command | length > 0
   notify: Restart docker
 
 - name: Run daemon-reload to pick up config changes

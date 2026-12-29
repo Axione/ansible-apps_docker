@@ -17,30 +17,14 @@
   delay: 10
   until: __pkg_result is success
 
+# From RHEL 10, rpm_key fails on the v6 keys of the system: dnf imports the key given by the repository file
 - name: Add Docker GPG key.
   ansible.builtin.rpm_key:
     key: "{{ docker_yum_gpg_key }}"
     state: present
   when:
     - docker_add_repo | bool
-      #    - not (ansible_facts.os_family == "RedHat" and ansible_facts.distribution_major_version == "10")
-      #
-      # - name: Check if key already exists
-      #  ansible.builtin.stat:
-      #    path: /etc/pki/rpm-gpg/docker.gpg
-      #  register: docker_keyring
-      #  when:
-      #    - docker_add_repo | bool
-      #    - ansible_facts.os_family == "RedHat" and ansible_facts.distribution_major_version == "10"
-      #
-      # - name: Convert Docker GPG key to keyring
-      #  ansible.builtin.shell: |
-      #    gpg --batch --yes --dearmor /tmp/docker.gpg > /etc/pki/rpm-gpg/docker.gpg
-      #  changed_when: false
-      #  when:
-      #    - docker_add_repo | bool
-      #    - not docker_keyring.stat.exists
-      #    - ansible_facts.os_family == "RedHat" and ansible_facts.distribution_major_version == "10"
+    - ansible_facts.distribution_major_version | int < 10
 
 - name: Add Docker repository.
   ansible.builtin.get_url:
@@ -51,22 +35,14 @@
     mode: '0644'
   when: docker_add_repo | bool
 
-- name: Configure Docker Nightly repo
-  ansible.builtin.lineinfile:
-    path: "{{ docker_yum_repo_file | default('/etc/yum.repos.d/docker-ce.repo') }}"
-    regexp: '^\s*enabled\s*='
-    line: 'enabled={{ docker_yum_repo_enable_nightly }}'
-    insertafter: '\[docker-ce-nightly\]'
+# Not ini_file: community.general does not run anymore on the python of RHEL 8
+- name: Configure Docker Test repo.
+  ansible.builtin.replace:
+    path: "/etc/yum.repos.d/docker-{{ docker_edition }}.repo"
+    regexp: '(\[docker-{{ docker_edition }}-test\]\n(?:[^\[\n].*\n)*?enabled=)\d'
+    replace: '\g<1>{{ docker_yum_repo_enable_test }}'
     mode: '0644'
-  when: docker_add_repo | bool
-
-- name: Configure Docker Test repo
-  ansible.builtin.lineinfile:
-    path: "{{ docker_yum_repo_file | default('/etc/yum.repos.d/docker-ce.repo') }}"
-    regexp: '^\s*enabled\s*='
-    line: 'enabled={{ docker_yum_repo_enable_test }}'
-    insertafter: '\[docker-ce-test\]'
-    mode: '0644'
+  ignore_errors: "{{ ansible_check_mode }}"
   when: docker_add_repo | bool
 
 - name: Configure containerd on RHEL 8.

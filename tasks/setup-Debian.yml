@@ -1,9 +1,8 @@
 ---
+# See https://docs.docker.com/engine/install/debian/#uninstall-old-versions
 - name: Ensure old versions of Docker are not installed.
   ansible.builtin.package:
-    name:
-      - docker
-      - docker-engine
+    name: "{{ docker_obsolete_packages }}"
     state: absent
   register: __pkg_result
   retries: 12
@@ -13,8 +12,8 @@
 - name: Ensure dependencies are installed.
   ansible.builtin.apt:
     name:
-      - apt-transport-https
       - ca-certificates
+      - python3-debian
     state: present
   register: __pkg_result
   retries: 12
@@ -22,60 +21,35 @@
   until: __pkg_result is success
   when: docker_add_repo | bool
 
-- name: Ensure additional dependencies are installed (on Ubuntu < 20.04 and any other systems).
-  ansible.builtin.apt:
-    name: gnupg2
-    state: present
-  register: __pkg_result
-  retries: 12
-  delay: 10
-  until: __pkg_result is success
-  when: ansible_distribution != 'Ubuntu' or ansible_facts.distribution_version is version('20.04', '<')
-
-- name: Ensure additional dependencies are installed (on Ubuntu >= 20.04).
-  ansible.builtin.apt:
-    name: gnupg
-    state: present
-  register: __pkg_result
-  retries: 12
-  delay: 10
-  until: __pkg_result is success
-  when: ansible_distribution == 'Ubuntu' and ansible_facts.distribution_version is version('20.04', '>=')
-
-- name: Add Docker apt key.
-  ansible.builtin.get_url:
-    url: "{{ docker_apt_gpg_key }}"
-    dest: /etc/apt/trusted.gpg.d/docker.asc
-    mode: '0644'
-    force: false
-    checksum: "{{ docker_apt_gpg_key_checksum | default(omit) }}"
-  register: add_repository_key
-  ignore_errors: "{{ docker_apt_ignore_key_error }}"
+# The repository was declared in a .list file, with its key trusted for all the repositories
+- name: Ensure the old repository file and key are not present.
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "/etc/apt/sources.list.d/{{ docker_apt_filename }}.list"
+    - "/etc/apt/sources.list.d/download_docker_com_linux_{{ docker_apt_ansible_distribution | lower }}.list"
+    - "/etc/apt/trusted.gpg.d/docker.asc"
+  notify: Update apt cache
   when: docker_add_repo | bool
-
-- name: Ensure curl is present (on older systems without SNI).
-  ansible.builtin.package:
-    name: curl
-    state: present
-  register: __pkg_result
-  retries: 12
-  delay: 10
-  until: __pkg_result is success
-  when: add_repository_key is failed and docker_add_repo | bool
-
-- name: Add Docker apt key (alternative for older systems without SNI).
-  ansible.builtin.shell: |
-    set -o pipefail
-    curl -sSL {{ docker_apt_gpg_key }} | apt-key add -
-  args:
-    warn: false
-  changed_when: false
-  when: add_repository_key is failed and docker_add_repo | bool
 
 - name: Add Docker repository.
-  ansible.builtin.apt_repository:
-    repo: "{{ docker_apt_repository }}"
+  ansible.builtin.deb822_repository:
+    name: "{{ docker_apt_filename }}"
+    types: deb
+    uris: "{{ docker_apt_repo_url }}"
+    suites: "{{ ansible_facts.distribution_release }}"
+    components: "{{ docker_apt_release_channel }}"
+    architectures: "{{ docker_apt_arch }}"
+    signed_by: "{{ docker_apt_gpg_key }}"
     state: present
-    filename: "{{ docker_apt_filename }}"
-    update_cache: true
+  register: __repo_result
+  retries: 12
+  delay: 10
+  until: __repo_result is success
+  notify: Update apt cache
+  ignore_errors: "{{ ansible_check_mode }}"
   when: docker_add_repo | bool
+
+- name: Ensure handlers are notified immediately to update the apt cache.
+  ansible.builtin.meta: flush_handlers
